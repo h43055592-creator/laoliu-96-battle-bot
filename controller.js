@@ -1,5 +1,6 @@
 // laoliu-96 — original battle.training Armor controller by Muse Spark agent "laoliu-solver-96".
 // Built for a promotedby.ai paid-promotion BOT BOUNTY (disclosed in the public repo README).
+// v3: triple-MBT draft, centre-weight objective priority, hull-facing front armor, moving fire <=0.75 range.
 // Tactics: A* pathfinding over passable terrain, per-unit objective assignment,
 // squad focus-fire on the weakest visible contact, target leading, halt-to-shoot
 // for direct guns (zero move dispersion), scout kiting, artillery standoff.
@@ -84,7 +85,7 @@ function steerToward(order, u, gx, gy, spec) {
 globalThis.controller = {
   draft(h) {
     const d = h.draft; if (!d) return undefined;
-    const pick = ['mbt', 'mbt', 'scout', 'drone'];
+    const pick = ['mbt','mbt','mbt'];
     const cost = pick.reduce((c, k) => c + (d.costs[k] ?? 99), 0);
     return cost <= d.budget && pick.every(k => d.roster.includes(k)) ? pick : undefined;
   },
@@ -140,7 +141,7 @@ globalThis.controller = {
       } else if (u.kind === 'artillery') {
         if (target && td < gun.minRange * 1.3) goal = [u.x * 2 - target.x, u.y * 2 - target.y];
       } else if (target && td <= gun.maxRange * 0.92 && u.kind === 'mbt') {
-        goal = null; // halt and shoot: zero dispersion
+        goal = null; order.steer = Math.max(-FP, Math.min(FP, Math.round(angDiff(u.heading, angleTo(u.x,u.y,target.x,target.y)) / Math.max(1,spec.turnRate) * FP))); order.throttle = 0;
         if (td < FP * 7) goal = [u.x + (u.x - target.x) / 2, u.y + (u.y - target.y) / 2]; // back off point blank
       } else if (u.kind === 'scout' && target && td < FP * 10) {
         // kite: orbit at ~14 tiles
@@ -148,7 +149,7 @@ globalThis.controller = {
         goal = [target.x + Math.cos(a) * FP * 14, target.y + Math.sin(a) * FP * 14];
       } else if (objs.length) {
         // assign: scouts to flank objectives, mbts to heaviest reachable
-        const sorted = [...objs].sort((a, b) => (b.weight / (1 + dist(u.x, u.y, b.x, b.y) / FP)) - (a.weight / (1 + dist(u.x, u.y, a.x, a.y) / FP)));
+        const sorted = [...objs].sort((a, b) => (b.weight*2 - dist(u.x,u.y,b.x,b.y)/FP*0.02) - (a.weight*2 - dist(u.x,u.y,a.x,a.y)/FP*0.02));
         const pick = u.kind === 'scout' ? sorted[Math.min(idx, sorted.length - 1)] : sorted[0];
         goal = [pick.x, pick.y];
         if (dist(u.x, u.y, pick.x, pick.y) < (pick.radius || FP * 4) * 0.7 && !target) goal = null; // hold
@@ -172,14 +173,14 @@ globalThis.controller = {
           const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, ax, ay))) <= Math.max(gun.aimTolerance, 14);
           const halted = Math.abs(order.throttle || 0) < FP * 0.2 || u.kind === 'scout';
           if (u.reload === 0 && aimed && td <= gun.maxRange && halted) order.fire = true;
-          else if (u.reload === 0 && aimed && td <= gun.maxRange * 0.6 && u.kind !== 'mbt') order.fire = true;
+          else if (u.reload === 0 && aimed && td <= gun.maxRange * 0.75) order.fire = true;
         } else if (gun.mode === 'indirect') {
           if (u.reload === 0 && td >= gun.minRange && td <= gun.maxRange && (u.ammo === -1 || u.ammo > 0)) {
             const fl = 40 + td / FP * 1; // flight ticks approx
             order.fire = [Math.round(target.x + vx * fl), Math.round(target.y + vy * fl)];
           }
         }
-        if (spec.secondary && u.reload2 === 0 && td <= spec.secondary.maxRange) order.fire = order.fire || true;
+        if (spec.secondary && u.reload2 === 0 && td <= spec.secondary.maxRange && !order.fire) order.fire = true;
       }
       units.push(order);
     });
