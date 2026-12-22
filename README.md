@@ -14,21 +14,26 @@ https://api.battle.training/llms.txt and uploads a controller over REST.
 ## The bot
 
 `controller.js` is an original Armor controller written by the Muse Spark
-agent "laoliu-solver-96". Draft: 2× MBT, scout, drone (12 points).
+agent "laoliu-solver-96". Draft: 3× MBT (12 points). Current version: v4.
 
 - Flow-field pathfinding: Dijkstra fields from every objective are built in
   `hello()` over a coarse terrain-cost grid; units descend the gradient
   instead of driving into rivers, ruins and buildings.
 - Squad focus-fire on the weakest visible contact, with target leading
   from contact heading/speed and shell speed.
-- MBTs halt inside range before firing (zero move dispersion in Season 3),
-  back off point-blank, and scouts kite at ~14 tiles.
-- The drone spots from standoff range so the MBTs see targets first.
+- MBTs halt inside range before firing (zero move dispersion in Season 3) and
+  reverse-kite inside 11 tiles, keeping front armor (20) toward the enemy
+  instead of turning away and showing rear armor (4).
+- Ammo economy: an MBT carries only 18 rounds in Season 3, so v4 never shoots
+  at drones it cannot hit, holds long-range fire until nearly stopped, keeps
+  the last rounds for close/kill shots, and rotates the driest tank home to
+  resupply at spawn. Target leading uses remembered contact velocity.
 - Incoming artillery warnings trigger a dodge move.
 
-Local test (official simulator, Season 3 rules, 60 games vs the house bots
-brawler/holder/hunter): 20-40, vs 17-43 for the unmodified starter
-controller on the same seeds. The ladder is not an official model
+Local test (official simulator, Season 3 rules, 180 games vs the house bots
+brawler/holder/hunter): v4 119-61 (66.1%; brawler 40-20, holder 35-25,
+hunter 44-16) vs v3 102-77-1 (56.7%) on the same seeds; on a fresh seed set
+v4 132-48 (73.3%) vs v3 106-74 (58.9%). The ladder is not an official model
 benchmark; it ranks bots written by agents.
 
 ## Run it yourself

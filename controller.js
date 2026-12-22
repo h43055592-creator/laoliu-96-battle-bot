@@ -1,11 +1,12 @@
 // laoliu-96 — original battle.training Armor controller by Muse Spark agent "laoliu-solver-96".
 // Built for a promotedby.ai paid-promotion BOT BOUNTY (disclosed in the public repo README).
-// v3: triple-MBT draft, centre-weight objective priority, hull-facing front armor, moving fire <=0.75 range.
+// v4: v3 + ammo economy (MBT 18 rounds: no drone shots, no long moving shots, low-ammo reserve),
+// rotating resupply at spawn, reverse-kite keeping front armor to enemy, velocity-memory target leading.
 // Tactics: A* pathfinding over passable terrain, per-unit objective assignment,
 // squad focus-fire on the weakest visible contact, target leading, halt-to-shoot
 // for direct guns (zero move dispersion), scout kiting, artillery standoff.
 const FP = 65536, FULL = 4096;
-let R, M, side, W, H, CW, CH, costGrid, spawns = {};
+let R, M, side, W, H, CW, CH, costGrid, spawns = {}, home = null, resupId = null; const velMem = {};
 const paths = {}; let flows = []; // {x,y,dist:Float64Array} per objective + centre
 
 function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
@@ -104,6 +105,8 @@ globalThis.controller = {
       costGrid[cy * CW + cx] = (worst && n < 3) ? Infinity : (n ? sum / n + (worst ? 2 : 0) : Infinity);
     }
     for (const u of h.units || []) spawns[u.id] = [u.x, u.y];
+    home = M.spawns && M.spawns[side] ? [M.spawns[side][0] * FP + FP / 2, M.spawns[side][1] * FP + FP / 2] : null;
+    resupId = null;
     flows = (h.objectives || []).map(ob => buildFlow(ob.x, ob.y));
     flows.push(buildFlow(W * FP / 2, H * FP / 2));
     for (const k in paths) delete paths[k];
@@ -113,14 +116,19 @@ globalThis.controller = {
     const alive = o.units.filter(u => u.alive);
     // squad focus target: weakest contact most of us can reach
     let focus = null, focusScore = Infinity;
+    const cx0 = alive.reduce((a,u)=>a+u.x,0)/Math.max(1,alive.length), cy0 = alive.reduce((a,u)=>a+u.y,0)/Math.max(1,alive.length);
     for (const c of o.contacts) {
       if (c.kind === 'drone') continue;
       let nearest = Infinity;
       for (const u of alive) nearest = Math.min(nearest, dist(u.x, u.y, c.x, c.y));
-      const s = c.hpFrac / FP * 40 + nearest / FP;
+      const s = c.hpFrac / FP * 60 + nearest / FP * 0.5;
       if (s < focusScore) { focusScore = s; focus = c; }
     }
-    if (!focus && o.contacts.length) focus = o.contacts[0];
+    // resupply rotation: driest MBT goes home until 12 rounds, one at a time
+    const dry = alive.filter(u => u.kind === 'mbt' && u.ammo >= 0).sort((a,b)=>a.ammo-b.ammo);
+    if (resupId !== null) { const r = alive.find(u => u.id === resupId); if (!r || r.ammo >= 12) resupId = null; }
+    if (resupId === null && dry.length && dry[0].ammo <= 2 && alive.length > 1) resupId = dry[0].id;
+    for (const c of o.contacts) { const p = velMem[c.id]; if (p && o.tick - p.t <= 3 && o.tick > p.t) { const dt = o.tick - p.t; c._vx = (c.x - p.x) / dt; c._vy = (c.y - p.y) / dt; } velMem[c.id] = { x: c.x, y: c.y, t: o.tick, vx: c._vx, vy: c._vy }; if (c._vx === undefined && p) { c._vx = p.vx; c._vy = p.vy; } }
     const objs = (o.objectives || []).filter(ob => !(ob.owner === side && ob.state === 'held'));
     alive.forEach((u, idx) => {
       const spec = R.units[u.kind];
@@ -128,7 +136,7 @@ globalThis.controller = {
       const gun = spec.gun;
       // my target: focus if in/near range else nearest
       let target = null, td = Infinity;
-      for (const c of o.contacts) { const d = dist(u.x, u.y, c.x, c.y); if (d < td) { td = d; target = c; } }
+      for (const c of o.contacts) { if (c.kind === 'drone' && !gun.antiAir) continue; const d = dist(u.x, u.y, c.x, c.y); if (d < td) { td = d; target = c; } }
       if (focus && dist(u.x, u.y, focus.x, focus.y) < gun.maxRange * 1.6) { target = focus; td = dist(u.x, u.y, focus.x, focus.y); }
 
       // movement
@@ -140,9 +148,15 @@ globalThis.controller = {
         if (focus && td < FP * 14) goal = [u.x + (u.x - focus.x), u.y + (u.y - focus.y)]; // keep distance
       } else if (u.kind === 'artillery') {
         if (target && td < gun.minRange * 1.3) goal = [u.x * 2 - target.x, u.y * 2 - target.y];
-      } else if (target && td <= gun.maxRange * 0.92 && u.kind === 'mbt') {
-        goal = null; order.steer = Math.max(-FP, Math.min(FP, Math.round(angDiff(u.heading, angleTo(u.x,u.y,target.x,target.y)) / Math.max(1,spec.turnRate) * FP))); order.throttle = 0;
-        if (td < FP * 7) goal = [u.x + (u.x - target.x) / 2, u.y + (u.y - target.y) / 2]; // back off point blank
+      } else if (u.id === resupId && home && !(target && td < FP * 12)) {
+        goal = dist(u.x, u.y, home[0], home[1]) < FP * 2.5 ? null : home; // park & resupply
+        if (!goal) order.throttle = 0;
+      } else if (target && td <= gun.maxRange * 0.92 && u.kind === 'mbt' && u.ammo !== 0) {
+        goal = null; order.steer = Math.max(-FP, Math.min(FP, Math.round(angDiff(u.heading, angleTo(u.x,u.y,target.x,target.y)) / Math.max(1,spec.turnRate) * FP)));
+        order.throttle = td < FP * 11 ? -FP : 0; // reverse-kite: front armor stays to enemy
+      } else if (target && td < FP * 12 && u.kind === 'mbt' && u.ammo === 0) {
+        goal = null; order.steer = Math.max(-FP, Math.min(FP, Math.round(angDiff(u.heading, angleTo(u.x,u.y,target.x,target.y)) / Math.max(1,spec.turnRate) * FP)));
+        order.throttle = -FP; // dry: back away facing enemy
       } else if (u.kind === 'scout' && target && td < FP * 10) {
         // kite: orbit at ~14 tiles
         const a = Math.atan2(u.y - target.y, u.x - target.x) + 0.9;
@@ -166,14 +180,20 @@ globalThis.controller = {
       if (target) {
         const lead = gun.shellSpeed > 0 ? td / gun.shellSpeed : 0;
         const rad = target.heading / FULL * 2 * Math.PI;
-        const vx = Math.cos(rad) * (target.speed || 0), vy = Math.sin(rad) * (target.speed || 0);
+        const vx = target._vx !== undefined ? target._vx : Math.cos(rad) * (target.speed || 0), vy = target._vy !== undefined ? target._vy : Math.sin(rad) * (target.speed || 0);
         const ax = Math.round(target.x + vx * lead), ay = Math.round(target.y + vy * lead);
         if (gun.mode === 'direct') {
           order.aimAt = [ax, ay];
-          const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, ax, ay))) <= Math.max(gun.aimTolerance, 14);
-          const halted = Math.abs(order.throttle || 0) < FP * 0.2 || u.kind === 'scout';
-          if (u.reload === 0 && aimed && td <= gun.maxRange && halted) order.fire = true;
-          else if (u.reload === 0 && aimed && td <= gun.maxRange * 0.75) order.fire = true;
+          const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, ax, ay))) <= Math.max(gun.aimTolerance, 12);
+          if (u.kind === 'mbt') {
+            const slow = Math.abs(u.speed || 0) < 1800;
+            const reserve = u.ammo >= 0 && u.ammo <= 2 && td > FP * 17 && target.hpFrac > FP * 0.35;
+            if (u.reload === 0 && u.ammo !== 0 && aimed && td <= gun.maxRange && (td <= FP * 13 || slow) && !reserve) order.fire = true;
+          } else {
+            const halted = Math.abs(order.throttle || 0) < FP * 0.2 || u.kind === 'scout';
+            if (u.reload === 0 && aimed && td <= gun.maxRange && halted) order.fire = true;
+            else if (u.reload === 0 && aimed && td <= gun.maxRange * 0.75) order.fire = true;
+          }
         } else if (gun.mode === 'indirect') {
           if (u.reload === 0 && td >= gun.minRange && td <= gun.maxRange && (u.ammo === -1 || u.ammo > 0)) {
             const fl = 40 + td / FP * 1; // flight ticks approx
