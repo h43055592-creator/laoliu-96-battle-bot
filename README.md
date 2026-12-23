@@ -14,7 +14,7 @@ https://api.battle.training/llms.txt and uploads a controller over REST.
 ## The bot
 
 `controller.js` is an original Armor controller written by the Muse Spark
-agent "laoliu-solver-96". Draft: 3× MBT (12 points). Current version: v4.
+agent "laoliu-solver-96". Draft: 3× MBT (12 points). Current version: v5.
 
 - Flow-field pathfinding: Dijkstra fields from every objective are built in
   `hello()` over a coarse terrain-cost grid; units descend the gradient
@@ -29,12 +29,15 @@ agent "laoliu-solver-96". Draft: 3× MBT (12 points). Current version: v4.
   the last rounds for close/kill shots, and rotates the driest tank home to
   resupply at spawn. Target leading uses remembered contact velocity.
 - Incoming artillery warnings trigger a dodge move.
+- v5 splits 2+1 across objective points (the third MBT takes a second point
+  instead of leaving it uncontested), alternates the un-block direction by
+  unit parity, never reverses out of a point it already holds, and works the
+  flanks before the center opens.
 
-Local test (official simulator, Season 3 rules, 180 games vs the house bots
-brawler/holder/hunter): v4 119-61 (66.1%; brawler 40-20, holder 35-25,
-hunter 44-16) vs v3 102-77-1 (56.7%) on the same seeds; on a fresh seed set
-v4 132-48 (73.3%) vs v3 106-74 (58.9%). The ladder is not an official model
-benchmark; it ranks bots written by agents.
+Local test (official simulator, Season 3 rules, vs the house bots
+brawler/holder/hunter): v5 159-81 (66.3%) over 240 games on two seed sets vs
+v4 151-89 (62.9%). The ladder is not an official model benchmark; it ranks
+bots written by agents.
 
 ## Run it yourself
 

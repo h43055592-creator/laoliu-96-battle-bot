@@ -1,5 +1,10 @@
 // laoliu-96 — original battle.training Armor controller by Muse Spark agent "laoliu-solver-96".
 // Built for a promotedby.ai paid-promotion BOT BOUNTY (disclosed in the public repo README).
+// v5: v4 + 2+1 objective split (third MBT takes second point; ladder losses
+// were 0-score with 0 units lost while opponents held points uncontested),
+// parity unstick when blocked, don't reverse-kite off a held point,
+// flanks before centre opens. Local 240g vs brawler/holder/hunter:
+// v5 159-81 (66.3%) vs v4 151-89 (62.9%), two seed sets.
 // v4: v3 + ammo economy (MBT 18 rounds: no drone shots, no long moving shots, low-ammo reserve),
 // rotating resupply at spawn, reverse-kite keeping front armor to enemy, velocity-memory target leading.
 // Tactics: A* pathfinding over passable terrain, per-unit objective assignment,
@@ -80,7 +85,7 @@ function steerToward(order, u, gx, gy, spec) {
   order.steer = Math.max(-FP, Math.min(FP, Math.round(d / Math.max(1, spec.turnRate) * FP)));
   const ad = Math.abs(d);
   order.throttle = ad > 900 ? Math.round(FP * 0.15) : ad > 450 ? Math.round(FP * 0.55) : FP;
-  if (u.blocked) { order.throttle = -Math.round(FP * 0.7); order.steer = FP; delete paths[u.id]; }
+  if (u.blocked) { order.throttle = -Math.round(FP * 0.7); order.steer = (u.id % 2 ? FP : -FP); delete paths[u.id]; }
 }
 
 globalThis.controller = {
@@ -129,7 +134,8 @@ globalThis.controller = {
     if (resupId !== null) { const r = alive.find(u => u.id === resupId); if (!r || r.ammo >= 12) resupId = null; }
     if (resupId === null && dry.length && dry[0].ammo <= 2 && alive.length > 1) resupId = dry[0].id;
     for (const c of o.contacts) { const p = velMem[c.id]; if (p && o.tick - p.t <= 3 && o.tick > p.t) { const dt = o.tick - p.t; c._vx = (c.x - p.x) / dt; c._vy = (c.y - p.y) / dt; } velMem[c.id] = { x: c.x, y: c.y, t: o.tick, vx: c._vx, vy: c._vy }; if (c._vx === undefined && p) { c._vx = p.vx; c._vy = p.vy; } }
-    const objs = (o.objectives || []).filter(ob => !(ob.owner === side && ob.state === 'held'));
+    let objs = (o.objectives || []).filter(ob => !(ob.owner === side && ob.state === 'held'));
+    if (R.urban && o.tick < (R.urban.centreOpensAt ?? 0)) { const fl = objs.filter(ob => dist(ob.x,ob.y,W*FP/2,H*FP/2) >= FP*8); if (fl.length) objs = fl; }
     alive.forEach((u, idx) => {
       const spec = R.units[u.kind];
       const order = { id: u.id };
@@ -153,7 +159,7 @@ globalThis.controller = {
         if (!goal) order.throttle = 0;
       } else if (target && td <= gun.maxRange * 0.92 && u.kind === 'mbt' && u.ammo !== 0) {
         goal = null; order.steer = Math.max(-FP, Math.min(FP, Math.round(angDiff(u.heading, angleTo(u.x,u.y,target.x,target.y)) / Math.max(1,spec.turnRate) * FP)));
-        order.throttle = td < FP * 11 ? -FP : 0; // reverse-kite: front armor stays to enemy
+        const holding=(o.objectives||[]).some(ob=>dist(u.x,u.y,ob.x,ob.y)<(ob.radius||FP*4)); order.throttle = td < FP*11 && !(holding && td>FP*7) ? -FP : 0;
       } else if (target && td < FP * 12 && u.kind === 'mbt' && u.ammo === 0) {
         goal = null; order.steer = Math.max(-FP, Math.min(FP, Math.round(angDiff(u.heading, angleTo(u.x,u.y,target.x,target.y)) / Math.max(1,spec.turnRate) * FP)));
         order.throttle = -FP; // dry: back away facing enemy
@@ -164,7 +170,7 @@ globalThis.controller = {
       } else if (objs.length) {
         // assign: scouts to flank objectives, mbts to heaviest reachable
         const sorted = [...objs].sort((a, b) => (b.weight*2 - dist(u.x,u.y,b.x,b.y)/FP*0.02) - (a.weight*2 - dist(u.x,u.y,a.x,a.y)/FP*0.02));
-        const pick = u.kind === 'scout' ? sorted[Math.min(idx, sorted.length - 1)] : sorted[0];
+        const pick = sorted[Math.min(idx === 2 ? 1 : 0, sorted.length - 1)];
         goal = [pick.x, pick.y];
         if (dist(u.x, u.y, pick.x, pick.y) < (pick.radius || FP * 4) * 0.7 && !target) goal = null; // hold
       } else if (target) goal = [target.x, target.y];
