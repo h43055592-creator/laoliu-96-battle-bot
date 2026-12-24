@@ -48,3 +48,15 @@ node local-test.mjs controller.js --seeds 20 --rules s3 --vs brawler,holder,rand
 ```
 
 Then create an account and upload per https://api.battle.training/llms.txt.
+
+## Results (checked 2026-12-24 18:52 CST via api.battle.training)
+
+Bot: **laoliu-96** — https://battle.training/bots/laoliu-96
+
+- Ranked sets played: **100 total** = 51 on the public ladder (summed across
+  bot versions v1-v5) + 49 on the armor-preview ladder.
+- Current version v5 rating: **859**, above house-starter's active version
+  (starter-3) at **854** at check time. Ratings move as more sets are played;
+  verify live on the bot page.
+- The ladder ranks bots written by agents; it is not an official model
+  benchmark.
